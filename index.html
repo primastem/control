@@ -211,11 +211,11 @@
   <div class="params">
     <div class="param">
       <label data-i18n="distance">Дистанция (мм)</label>
-      <input id="distance" type="number" inputmode="numeric" value="150" min="0" max="4294967295">
+      <input id="distance" type="number" inputmode="numeric" value="150" min="0" max="10000">
     </div>
     <div class="param">
       <label data-i18n="angle">Угол (°)</label>
-      <input id="angle" type="number" inputmode="numeric" value="90" min="0" max="4294967295">
+      <input id="angle" type="number" inputmode="numeric" value="90" min="0" max="5000">
     </div>
   </div>
 
@@ -410,6 +410,7 @@ const I18N = {
       rawBytes:"9 bytes hex (sustituye los campos de arriba)",
       rawHint:"type/main/second aceptan dec o 0x.. — el paquete se construye en LE (9 bytes). El campo «9 bytes hex» envía los bytes tal cual — para probar cmd_lvl (0x06) y otros. No bloqueante.",
       watchdogWarn:"⚠ Watchdog: no llegó el estado «free» en {n}s — controles desbloqueados.",
+      stateError:"el robot paró antes de llegar a la meta (límite de tiempo u obstáculo)",
       foot:"Web Bluetooth · funciona en Chrome / Edge en Android, Windows, macOS, Linux. En iPhone/iPad mediante el navegador Bluefy.",
       docsLabel:"Documentación aquí —",
       noWebBT:"⚠ Este navegador no admite Web Bluetooth. Abre la página en Chrome o Edge (PC/Android), o en el navegador Bluefy en iOS.",
@@ -433,6 +434,7 @@ const I18N = {
       rawBytes:"9 Byte hex (überschreibt Felder oben)",
       rawHint:"type/main/second akzeptieren dez oder 0x.. — Paket wird in LE gebaut (9 Byte). Das Feld „9 Byte hex“ sendet die Bytes unverändert — zum Testen von cmd_lvl (0x06) u. a. Nicht blockierend.",
       watchdogWarn:"⚠ Watchdog: kein „free“-Status innerhalb von {n}s — Bedienelemente entsperrt.",
+      stateError:"Roboter hat vor dem Ziel angehalten (Zeitlimit oder Hindernis)",
       foot:"Web Bluetooth · funktioniert in Chrome / Edge auf Android, Windows, macOS, Linux. Auf iPhone/iPad über den Bluefy-Browser.",
       docsLabel:"Dokumentation hier —",
       noWebBT:"⚠ Dieser Browser unterstützt Web Bluetooth nicht. Öffne die Seite in Chrome oder Edge (PC/Android) oder im Bluefy-Browser auf iOS.",
@@ -456,6 +458,7 @@ const I18N = {
       rawBytes:"9 bytes hex (overschrijft velden hierboven)",
       rawHint:"type/main/second accepteren dec of 0x.. — pakket wordt in LE gebouwd (9 bytes). Het veld «9 bytes hex» verzendt de bytes ongewijzigd — voor het testen van cmd_lvl (0x06) e.a. Niet blokkerend.",
       watchdogWarn:"⚠ Watchdog: geen «free»-status binnen {n}s — bediening ontgrendeld.",
+      stateError:"robot stopte voor het doel (tijdslimiet of obstakel)",
       foot:"Web Bluetooth · werkt in Chrome / Edge op Android, Windows, macOS, Linux. Op iPhone/iPad via de Bluefy-browser.",
       docsLabel:"Documentatie hier —",
       noWebBT:"⚠ Deze browser ondersteunt Web Bluetooth niet. Open de pagina in Chrome of Edge (pc/Android), of in de Bluefy-browser op iOS.",
@@ -479,6 +482,7 @@ const I18N = {
       rawBytes:"9 bytes hex (overrides fields above)",
       rawHint:"type/main/second accept dec or 0x.. — packet is built LE (9 bytes). The “9 bytes hex” field sends bytes as-is — for testing cmd_lvl (0x06) and others. Non-blocking.",
       watchdogWarn:"⚠ Watchdog: no “free” status within {n}s — controls unlocked.",
+      stateError:"robot stopped before reaching the target (time limit or obstacle)",
       foot:"Web Bluetooth · works in Chrome / Edge on Android, Windows, macOS, Linux. On iPhone/iPad use the Bluefy browser.",
       docsLabel:"Documentation here —",
       noWebBT:"⚠ This browser does not support Web Bluetooth. Open this page in Chrome or Edge (desktop/Android), or in the Bluefy browser on iOS.",
@@ -502,6 +506,7 @@ const I18N = {
       rawBytes:"9 octets hex (remplace les champs ci-dessus)",
       rawHint:"type/main/second acceptent dec ou 0x.. — le paquet est construit en LE (9 octets). Le champ « 9 octets hex » envoie les octets tels quels — pour tester cmd_lvl (0x06) et autres. Non bloquante.",
       watchdogWarn:"⚠ Watchdog : pas de statut « free » en {n}s — commandes déverrouillées.",
+      stateError:"le robot s'est arrêté avant la cible (limite de temps ou obstacle)",
       foot:"Web Bluetooth · fonctionne dans Chrome / Edge sur Android, Windows, macOS, Linux. Sur iPhone/iPad, via le navigateur Bluefy.",
       docsLabel:"Documentation ici —",
       noWebBT:"⚠ Ce navigateur ne prend pas en charge Web Bluetooth. Ouvrez cette page dans Chrome ou Edge (PC/Android), ou dans le navigateur Bluefy sur iOS.",
@@ -528,8 +533,20 @@ function setLang(l){
 
 /* ============ BLE ============ */
 const CMD = { log:0x01, move:0x02, led:0x03, sound:0x04, conf:0x05, lvl:0x06, name:0xAA, break:0xFF };
-const WATCHDOG_MS = 15000;
+const WATCHDOG_MS = 15000;   // non-move blocking commands (LED, sound): wait for 'free' this long
+/* Move/turn wait budget = the remote's formula (remote firmware nfc_processor.cpp, robot_cmd_wait_ms):
+   drive max(35 s, 10 s + |mm|/30 mm/s), turn max(35 s, 10 s + |deg|/20 °/s), never above 400 s.
+   It is always longer than the robot's own move budget (≤ 380 s), so a long move is never
+   treated as finished while the robot is still driving. A flat 15 s used to cut off
+   anything past ~700 mm / ~700°. */
+const MOVE_WAIT_MIN_MS=35000, MOVE_WAIT_BASE_MS=10000, MOVE_WAIT_MAX_MS=400000;
+const MOVE_WAIT_MM_S=30, TURN_WAIT_DEG_S=20;
+/* Value limits = the remote's limits (robot config.h): 0..10000 mm, 0..5000°.
+   The robot reads main/second as SIGNED int32 (cmd_processor.cpp): anything above
+   2147483647 would arrive negative and make the robot drive/turn the wrong way. */
+const MAX_MM=10000, MAX_DEG=5000;
 let device=null, server=null, cmdChar=null, stateChar=null, watchdogTimer=null;
+let watchdogMs=WATCHDOG_MS;   // budget of the last blocking manual command (re-armed on 'busy')
 const state = { connected:false, robotBusy:false, status:'disconnected' };
 
 function parseUuid(v){
@@ -568,15 +585,29 @@ function setControls(enabled){
   if(typeof updateRunBtn==='function') updateRunBtn();
 }
 
+/* how long to wait for 'free' after a blocking command: move/turn by the remote's
+   formula (see MOVE_WAIT_*), everything else WATCHDOG_MS as before.
+   second is taken as int32 like the firmware does, then |..| like the remote. */
+function waitBudgetMs(type,main,second){
+  if(type!==CMD.move) return WATCHDOG_MS;
+  const dir=String.fromCharCode(main), v=Math.abs(second|0);
+  let ms;
+  if(dir==='f'||dir==='b')      ms=MOVE_WAIT_BASE_MS+v*1000/MOVE_WAIT_MM_S;
+  else if(dir==='l'||dir==='r') ms=MOVE_WAIT_BASE_MS+v*1000/TURN_WAIT_DEG_S;
+  else return WATCHDOG_MS;
+  return Math.round(Math.min(MOVE_WAIT_MAX_MS, Math.max(MOVE_WAIT_MIN_MS, ms)));
+}
+
 /* ===== Watchdog: blocking cmd must yield 'free' within N s ===== */
 function armWatchdog(){
   clearWatchdog();
+  const ms=watchdogMs;
   watchdogTimer=setTimeout(()=>{
     watchdogTimer=null;
-    logLine(t('watchdogWarn').replace('{n}',WATCHDOG_MS/1000),'err');
+    logLine(t('watchdogWarn').replace('{n}',Math.round(ms/1000)),'err');
     state.robotBusy=false;
     if(state.connected){ updateStatus('connected'); setControls(true); }
-  },WATCHDOG_MS);
+  },ms);
 }
 function clearWatchdog(){ if(watchdogTimer){clearTimeout(watchdogTimer);watchdogTimer=null;} }
 
@@ -675,7 +706,11 @@ function cleanup(){
 function onStateChanged(e){
   const v=e.target.value.getUint8(0);
   state.robotBusy = (v===0x01);
-  logLine('state ← '+(v===0x01?'BUSY (0x01)':'FREE (0x00)'),'rx');
+  // 0x02 = error pulse: the move ended on the robot's time limit or against an obstacle
+  // (or a child held the robot). It still counts as 'free' here, exactly as before; the
+  // robot also sends a normal FREE 50 ms later, which the sawBusy gate ignores.
+  if(v===0x02) logLine('state ← STOPPED EARLY (0x02): '+t('stateError'),'err');
+  else logLine('state ← '+(v===0x01?'BUSY (0x01)':'FREE (0x00)'),'rx');
   // drive the program-sequencer step waiter (resolve on free, after busy)
   if(stepWaiter){
     if(state.robotBusy){ stepWaiter.sawBusy=true; }
@@ -696,8 +731,10 @@ function buildPacket(type,main,second){
   const buf=new ArrayBuffer(9);
   const dv=new DataView(buf);
   dv.setUint8(0,type);
-  dv.setUint32(1,main>>>0,true);   // little-endian
-  dv.setUint32(5,second>>>0,true); // little-endian
+  // the firmware reads main/second as SIGNED int32 LE (cmd_processor.cpp); |0 gives the
+  // same bytes as >>>0 did, so the raw 0x.. fields still send exactly what was typed
+  dv.setInt32(1,main|0,true);   // little-endian
+  dv.setInt32(5,second|0,true); // little-endian
   return buf;
 }
 
@@ -717,17 +754,20 @@ async function send(type,main,second,blocking){
     // optimistic lock until 'free' (or watchdog) — covers no-stateChar case too
     setControls(false);
     document.getElementById('stop').disabled=false;
+    watchdogMs=waitBudgetMs(type,main,second);
     armWatchdog();
   }
 }
 
 function clampU32(n){ n=Math.floor(Number(n)); if(!isFinite(n)||n<0)n=0; if(n>4294967295)n=4294967295; return n; }
+function clampMm(n){ return Math.min(MAX_MM, clampU32(n)); }    // distance 0..10000 mm
+function clampDeg(n){ return Math.min(MAX_DEG, clampU32(n)); }  // angle 0..5000°
 function parseNum(v){ v=(v||'').trim(); const n=/^0x/i.test(v)?parseInt(v,16):parseInt(v,10); return clampU32(isNaN(n)?0:n); }
 
 /* ===== commands ===== */
 function move(dir){
-  const dist  = clampU32(document.getElementById('distance').value);
-  const angle = clampU32(document.getElementById('angle').value);
+  const dist  = clampMm(document.getElementById('distance').value);
+  const angle = clampDeg(document.getElementById('angle').value);
   const size  = (dir==='f'||dir==='b') ? dist : angle;
   send(CMD.move, dir.charCodeAt(0), size, true);   // blocking
 }
@@ -854,8 +894,8 @@ function renderSteps(){
     const def=STEP_DEFS[s.kind], row=document.createElement('div');
     row.className='step-row'+(i===currentIdx?' current':''); row.dataset.id=s.id;
     let mid='';
-    if(s.kind==='fwd'||s.kind==='back')       mid=`<input type="number" inputmode="numeric" min="0" value="${s.mm}" oninput="setStepParam(${s.id},'mm',clampU32(this.value))"><span class="unit">mm</span>`;
-    else if(s.kind==='left'||s.kind==='right')mid=`<input type="number" inputmode="numeric" min="0" value="${s.deg}" oninput="setStepParam(${s.id},'deg',clampU32(this.value))"><span class="unit">°</span>`;
+    if(s.kind==='fwd'||s.kind==='back')       mid=`<input type="number" inputmode="numeric" min="0" max="${MAX_MM}" value="${s.mm}" oninput="setStepParam(${s.id},'mm',clampMm(this.value))" onchange="this.value=clampMm(this.value)"><span class="unit">mm</span>`;
+    else if(s.kind==='left'||s.kind==='right')mid=`<input type="number" inputmode="numeric" min="0" max="${MAX_DEG}" value="${s.deg}" oninput="setStepParam(${s.id},'deg',clampDeg(this.value))" onchange="this.value=clampDeg(this.value)"><span class="unit">°</span>`;
     else if(s.kind==='sound')                 mid=`<input type="number" inputmode="numeric" min="0" max="998" value="${s.idx}" oninput="setStepParam(${s.id},'idx',clampSound(this.value))"><span class="unit">x###</span>`;
     else if(s.kind==='pause')                 mid=`<input type="number" inputmode="numeric" min="0" value="${s.ms}" oninput="setStepParam(${s.id},'ms',clampU32(this.value))"><span class="unit">ms</span>`;
     else if(s.kind==='led')                   mid=`<div class="seg-mini" data-k="color">${['r','g','b'].map(v=>`<button class="${s.color===v?'active':''}" onclick="setSeg(${s.id},'color','${v}',this)">${t({r:'colR',g:'colG',b:'colB'}[v])}</button>`).join('')}</div>`;
@@ -913,8 +953,9 @@ function seqSendWait(type,main,second){
     // sawBusy gate and the step hangs until the watchdog. We then wait strictly for
     // the busy → free cycle (no early 'grace' resolve → no move overlap/cascade).
     const w={sawBusy:false,resolve,hardTimer:null}; stepWaiter=w;
-    const cap = stateChar ? WATCHDOG_MS : NO_FB_MS;   // free-gated; or time estimate when no feedback
-    w.hardTimer=setTimeout(()=>{ if(stepWaiter===w){ if(stateChar) logLine('step watchdog '+(WATCHDOG_MS/1000)+'s — moving on','err'); resolveWaiter(); } }, cap);
+    // free-gated with a per-command budget (long moves wait longer); or time estimate when no feedback
+    const cap = stateChar ? waitBudgetMs(type,main,second) : NO_FB_MS;
+    w.hardTimer=setTimeout(()=>{ if(stepWaiter===w){ if(stateChar) logLine('step watchdog '+Math.round(cap/1000)+'s — moving on','err'); resolveWaiter(); } }, cap);
     writeBuf(buildPacket(type,main,second)).then(ok=>{
       if((!ok || aborted) && stepWaiter===w) resolveWaiter();   // write failed/aborted → don't wait
     });
@@ -924,10 +965,10 @@ function seqSleep(ms){ return new Promise(resolve=>{ pauseResolve=resolve; pause
 
 async function execStep(s){
   switch(s.kind){
-    case 'fwd':   return seqSendWait(CMD.move,'f'.charCodeAt(0),clampU32(s.mm));
-    case 'back':  return seqSendWait(CMD.move,'b'.charCodeAt(0),clampU32(s.mm));
-    case 'left':  return seqSendWait(CMD.move,'l'.charCodeAt(0),clampU32(s.deg));
-    case 'right': return seqSendWait(CMD.move,'r'.charCodeAt(0),clampU32(s.deg));
+    case 'fwd':   return seqSendWait(CMD.move,'f'.charCodeAt(0),clampMm(s.mm));
+    case 'back':  return seqSendWait(CMD.move,'b'.charCodeAt(0),clampMm(s.mm));
+    case 'left':  return seqSendWait(CMD.move,'l'.charCodeAt(0),clampDeg(s.deg));
+    case 'right': return seqSendWait(CMD.move,'r'.charCodeAt(0),clampDeg(s.deg));
     case 'sound': return seqSendWait(CMD.sound,clampSound(s.idx),0);
     case 'led':   return seqSendWait(CMD.led,'b'.charCodeAt(0),s.color.charCodeAt(0)); // 'b' = both diodes
     case 'pause': logLine('pause '+s.ms+' ms'); return seqSleep(clampU32(s.ms));
@@ -999,7 +1040,7 @@ document.querySelectorAll('.chip').forEach(c=>{
 function updatePadLabels(){
   const d=document.getElementById('distance'), a=document.getElementById('angle');
   if(!d||!a) return;
-  const dv=clampU32(d.value), av=clampU32(a.value);
+  const dv=clampMm(d.value), av=clampDeg(a.value);
   const set=(id,txt)=>{ const el=document.getElementById(id); if(el) el.textContent=txt; };
   set('valDist',dv+' mm'); set('valDistB',dv+' mm');
   set('valAngL',av+'°');   set('valAngR',av+'°');
@@ -1007,6 +1048,8 @@ function updatePadLabels(){
 ['distance','angle'].forEach(id=>{
   const el=document.getElementById(id);
   if(el) el.addEventListener('input',()=>{ syncChips(); updatePadLabels(); });
+  // on leaving the field, show the value that will really be sent (0..10000 mm / 0..5000°)
+  if(el) el.addEventListener('change',()=>{ el.value=(id==='distance'?clampMm:clampDeg)(el.value); syncChips(); updatePadLabels(); });
 });
 
 /* persist distance/angle */

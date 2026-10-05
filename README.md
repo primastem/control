@@ -21,7 +21,7 @@ Browser-based control panel for the PrimaSTEM educational robot over **Bluetooth
 - **LED** — left / both / right diode in red / green / cyan, plus a *Flash* action.
 - **Program sequencer** — a collapsible "Program" card: chain steps (move / turn / sound / LED / pause), reorder / duplicate / delete them, then run the sequence. Each blocking command waits for the robot's `free` state before the next runs; loop the whole program ×N, with an emergency stop. Programs are saved across sessions.
 - **Raw command sender** — craft any 9-byte packet by hand (`type` / `main` / `second`, or a raw hex string) for protocol probing.
-- **Busy/free status** — subscribes to the robot's state characteristic and locks the UI while the robot is busy, with a 15 s watchdog so a missed `free` never freezes the controls.
+- **Busy/free status** — subscribes to the robot's state characteristic and locks the UI while the robot is busy, with a watchdog so a missed `free` never freezes the controls. The watchdog matches the remote: move max(35 s, 10 s + mm/30), turn max(35 s, 10 s + deg/20), at most 400 s; LED and sound 15 s. Distance is limited to 0–10000 mm, angle to 0–5000°.
 - **Multilingual** — English / Français / Español / Deutsch / Nederlands, remembered across sessions.
 - **PrimaSTEM dark theme**, mobile-first layout.
 
@@ -89,6 +89,7 @@ State characteristic `0x0102` values:
 | --- | --- | --- |
 | `0x00` | `free` | Robot finished the command and is free |
 | `0x01` | `busy` | Robot started executing a command |
+| `0x02` | `error` (pulse) | A move ended on the robot's time limit or against an obstacle; a normal `free` follows ~50 ms later. The app logs it as "STOPPED EARLY" and treats it as `free` |
 
 ## Full UUIDs (128-bit) — required to connect
 
@@ -130,8 +131,8 @@ A command is **9 bytes** long:
 | Field | Size | Type | Description |
 | --- | --- | --- | --- |
 | `type` | 1 byte | `enum` | Command type |
-| `main` | 4 bytes | `uint32_t` | Main parameter |
-| `second` | 4 bytes | `uint32_t` | Auxiliary parameter |
+| `main` | 4 bytes | `int32_t` (signed) | Main parameter |
+| `second` | 4 bytes | `int32_t` (signed) | Auxiliary parameter |
 
 > ℹ️ **Byte order.** Both `main` and `second` are sent little-endian: the value `0x66` is transmitted as `0x66 0x00 0x00 0x00`.
 
@@ -262,7 +263,7 @@ All 9 bytes, in transmission order. Verified on the test robot ROBOTZCTN.
 | Turn right 90° | `'r'` | `90` (`0x5A`) | `02 72 00 00 00 5A 00 00 00` |
 | Turn right 144° | `'r'` | `144` (`0x90`) | `02 72 00 00 00 90 00 00 00` |
 
-> `second` is a plain decimal `uint32` in LE. 150 = `0x96` → `96 00 00 00`. 300 = `0x12C` → `2C 01 00 00`.
+> `second` is a signed `int32` in LE (the firmware reads it with a sign; values above 2147483647 arrive negative and reverse the move). The app sends 0–10000 mm and 0–5000°. 150 = `0x96` → `96 00 00 00`. 300 = `0x12C` → `2C 01 00 00`.
 
 ### LEDs (`cmd_led`, 0x03) — blocking
 
