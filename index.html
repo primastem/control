@@ -705,12 +705,20 @@ function cleanup(){
 
 function onStateChanged(e){
   const v=e.target.value.getUint8(0);
+  // EN: 0x02 = error pulse: the move ended on the robot's time limit or against an obstacle
+  //     (or a child held the robot). It is NOT 'free': the robot sends a normal FREE (0x00)
+  //     ~50 ms later (robot motor_ctrl.cpp, A5). Taking 0x02 as free unlocked the buttons
+  //     and closed the program step early, so the next command went out while the robot
+  //     was still busy. Here we only log it; the step and the buttons wait for that 0x00,
+  //     and the watchdogs unlock them if it never comes.
+  // RU: 0x02 = импульс ошибки: ход кончился по лимиту времени робота или об упор (или
+  //     ребёнок держал робота). Это НЕ «свободен»: робот шлёт обычный FREE (0x00) через
+  //     ~50 мс. Раньше 0x02 открывал кнопки и закрывал шаг программы раньше времени, и
+  //     следующая команда уходила, пока робот ещё занят. Теперь только пишем в лог; шаг и
+  //     кнопки ждут этот 0x00, а если он не придёт, их откроет watchdog.
+  if(v===0x02){ logLine('state ← STOPPED EARLY (0x02): '+t('stateError'),'err'); return; }
   state.robotBusy = (v===0x01);
-  // 0x02 = error pulse: the move ended on the robot's time limit or against an obstacle
-  // (or a child held the robot). It still counts as 'free' here, exactly as before; the
-  // robot also sends a normal FREE 50 ms later, which the sawBusy gate ignores.
-  if(v===0x02) logLine('state ← STOPPED EARLY (0x02): '+t('stateError'),'err');
-  else logLine('state ← '+(v===0x01?'BUSY (0x01)':'FREE (0x00)'),'rx');
+  logLine('state ← '+(v===0x01?'BUSY (0x01)':'FREE (0x00)'),'rx');
   // drive the program-sequencer step waiter (resolve on free, after busy)
   if(stepWaiter){
     if(state.robotBusy){ stepWaiter.sawBusy=true; }

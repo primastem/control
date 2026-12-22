@@ -89,7 +89,7 @@ State characteristic `0x0102` values:
 | --- | --- | --- |
 | `0x00` | `free` | Robot finished the command and is free |
 | `0x01` | `busy` | Robot started executing a command |
-| `0x02` | `error` (pulse) | A move ended on the robot's time limit or against an obstacle; a normal `free` follows ~50 ms later. The app logs it as "STOPPED EARLY" and treats it as `free` |
+| `0x02` | `error` (pulse) | A move ended on the robot's time limit or against an obstacle; a normal `free` follows ~50 ms later. The app logs it as "STOPPED EARLY" and keeps waiting: the buttons and the program step are released by that `free`, or by the watchdog if it never comes |
 
 ## Full UUIDs (128-bit) — required to connect
 
