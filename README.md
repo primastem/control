@@ -15,8 +15,8 @@ Browser-based control panel for the PrimaSTEM educational robot over **Bluetooth
 ## Features
 
 - **Connect** to any `ROBOT*` device and reconnect to the last one by name.
-- **Movement** — forward / back / turn left / right, with editable distance (mm) and angle (°), quick presets, and an emergency **STOP**.
-- **Keyboard control** — arrow keys move, `Space` stops (ignored while typing in a field).
+- **Movement** — forward / back / turn left / right, with editable distance (mm) and angle (°), quick presets, and an emergency **STOP** (it also stops a running program).
+- **Keyboard control** — arrow keys move, `Space` stops, a running program too (ignored while typing in a field).
 - **Sound** — play any on-board clip `x000`–`x998` with `−`/`+` steppers.
 - **LED** — left / both / right diode in red / green / cyan, plus a *Flash* action.
 - **Program sequencer** — a collapsible "Program" card: chain steps (move / turn / sound / LED / pause), reorder / duplicate / delete them, then run the sequence. Each blocking command waits for the robot's `free` state before the next runs; loop the whole program ×N, with an emergency stop. Programs are saved across sessions.
@@ -301,6 +301,8 @@ The LEDs change color for ~1 s, then return to white.
 | Name `ROBOTABCD` | `'A','B','C','D'` | `AA 41 42 43 44 00 00 00 00` |
 
 ### Stop (`cmd_break`, 0xFF) — non-blocking
+
+The app sends it as the first packet after every connect (a lost link does not stop the robot), and it goes ahead of any command waiting to be written. A robot that was busy still sends one `free` for the stopped command, so new commands wait for that `free` (at most 3 s); an idle robot sends nothing back.
 
 ```
 FF 00 00 00 00 00 00 00 00

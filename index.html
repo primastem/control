@@ -545,6 +545,22 @@ const MOVE_WAIT_MM_S=30, TURN_WAIT_DEG_S=20;
    The robot reads main/second as SIGNED int32 (cmd_processor.cpp): anything above
    2147483647 would arrive negative and make the robot drive/turn the wrong way. */
 const MAX_MM=10000, MAX_DEG=5000;
+/* EN: one GATT write must never hold the line (and a STOP behind it) for ever.
+   RU: одна запись GATT не должна держать очередь (и СТОП за ней) вечно. */
+const WRITE_TIMEOUT_MS=2000;
+/* EN: after a STOP sent to a BUSY robot, and after every (re)connect, the robot may still send
+   one FREE for the command it was running (robot motor_ctrl.cpp: a stopped move ends with its own
+   FREE; a stop that drops waiting moves while nothing runs owes one FREE); before it the robot
+   scans the tag under it. A STOP to an idle robot answers nothing. An LED or a sound runs beside
+   a move on the robot, so their BUSY can come before that old FREE, and the old FREE would end
+   the new step early. So new commands are held until that FREE (+SETTLE_GRACE_MS) or at most
+   SETTLE_MAX_MS. A STOP is never held.
+   RU: после СТОПа занятому роботу и после каждого (пере)подключения робот может ещё прислать
+   один FREE за команду, которую выполнял (перед ним он сканирует метку под собой). СТОП
+   свободному роботу не отвечает ничем. LED и звук идут на роботе параллельно ходу, их BUSY может
+   прийти раньше старого FREE, и тот закрыл бы новый шаг раньше времени. Поэтому новые команды
+   ждут этот FREE (+SETTLE_GRACE_MS), но не дольше SETTLE_MAX_MS. СТОП не ждёт никогда. */
+const SETTLE_MAX_MS=3000, SETTLE_GRACE_MS=200;
 let device=null, server=null, cmdChar=null, stateChar=null, watchdogTimer=null;
 let watchdogMs=WATCHDOG_MS;   // budget of the last blocking manual command (re-armed on 'busy')
 const state = { connected:false, robotBusy:false, status:'disconnected' };
@@ -582,6 +598,8 @@ function setControls(enabled){
   document.getElementById('soundPlay').disabled=!enabled;
   document.getElementById('rawSendBtn').disabled=!enabled;
   document.getElementById('rawHexBtn').disabled=!enabled;
+  // the big STOP stays enabled while connected: it also stops a running program
+  document.getElementById('stop').disabled=!state.connected;
   if(typeof updateRunBtn==='function') updateRunBtn();
 }
 
@@ -675,6 +693,16 @@ async function connect(opts){
       logLine('state notifications ON');
     }catch(e){ logLine('state characteristic not found — running without busy/free feedback','err'); stateChar=null; }
 
+    // EN: a lost link does not stop the robot: it may still drive the last move sent before.
+    //     One STOP as the first packet ends it; the page says "connected" after its FREE.
+    // RU: разрыв связи робота не останавливает: он может ещё ехать прошлый ход. Первый пакет -
+    //     СТОП; «подключено» страница пишет после его FREE.
+    startSettle();
+    writeBuf(buildPacket(CMD.break,0,0));
+    logLine('STOP after connect');
+    if(settle) await settle.wait;
+    if(!cmdChar) return;   // the link dropped meanwhile; cleanup() already ran
+
     state.connected=true; state.robotBusy=false;
     document.querySelector('#connectBtn span').textContent=t('disconnect');
     updateStatus('connected'); setControls(true); refreshLastBtn();
@@ -697,6 +725,8 @@ function onDisconnected(){
 function cleanup(){
   if(running) abortProgram();
   clearWatchdog();
+  txQueue.splice(0).forEach(it=>it.done(false));   // nothing waits for a link that is gone
+  endSettle();
   state.connected=false; state.robotBusy=false;
   cmdChar=null; stateChar=null; server=null;
   document.querySelector('#connectBtn span').textContent=t('connect');
@@ -719,6 +749,10 @@ function onStateChanged(e){
   if(v===0x02){ logLine('state ← STOPPED EARLY (0x02): '+t('stateError'),'err'); return; }
   state.robotBusy = (v===0x01);
   logLine('state ← '+(v===0x01?'BUSY (0x01)':'FREE (0x00)'),'rx');
+  if(settle && !state.robotBusy){   // the old FREE has come: let held commands go a moment later
+    clearTimeout(settle.timer); settle.timer=setTimeout(endSettle,SETTLE_GRACE_MS);
+  }
+  if(!state.connected) return;      // still connecting: the FREE of the STOP after connect
   // drive the program-sequencer step waiter (resolve on free, after busy)
   if(stepWaiter){
     if(state.robotBusy){ stepWaiter.sawBusy=true; }
@@ -746,14 +780,74 @@ function buildPacket(type,main,second){
   return buf;
 }
 
+/* EN: writes go one at a time. The robot accepts only writes with response, and a second write
+   while one is in flight fails ("GATT operation already in progress"): a STOP pressed in that
+   instant used to be lost. Now a STOP goes next in line, right after the write in flight;
+   commands queued (or held) before it are dropped, as the robot itself cancels every command
+   received before a STOP; a STOP whose write fails is sent once more.
+   RU: записи идут по одной. Робот принимает только запись с ответом, и вторая запись во время
+   первой падает: СТОП, нажатый в этот миг, терялся. Теперь СТОП идёт следующим, сразу после
+   текущей записи; команды, стоявшие (или ждавшие) до него, выбрасываются - робот и сам отменяет
+   всё, принятое до СТОПа; не ушедший СТОП посылается ещё раз. */
+const txQueue=[]; let txBusy=false, stopGen=0, settle=null;
 async function writeBuf(buf){
   if(!cmdChar){ logLine('not connected','err'); return false; }
-  logLine('TX → '+hex(new Uint8Array(buf)),'tx');
-  try{
-    if(cmdChar.writeValueWithResponse) await cmdChar.writeValueWithResponse(buf);
-    else await cmdChar.writeValue(buf);
-    return true;
-  }catch(err){ logLine('write error: '+err.message,'err'); return false; }
+  const brk=new Uint8Array(buf)[0]===CMD.break;
+  if(brk){
+    stopGen++;
+    txQueue.splice(0).forEach(it=>{
+      if(it.brk || it.onAir){ txQueue.push(it); return; }   // the write in flight finishes first
+      logLine('dropped by STOP: '+hex(new Uint8Array(it.buf)),'err'); it.done(false);
+    });
+  } else {
+    const gen=stopGen;
+    while(settle) await settle.wait;   // the robot may still owe a FREE (see SETTLE_MAX_MS)
+    if(gen!==stopGen){ logLine('dropped by STOP: '+hex(new Uint8Array(buf)),'err'); return false; }
+    if(!cmdChar){ logLine('not connected','err'); return false; }
+  }
+  return new Promise(done=>{ txQueue.push({buf,brk,done,tries:0}); pumpTx(); });
+}
+async function pumpTx(){
+  if(txBusy) return;
+  txBusy=true;
+  while(txQueue.length){
+    const it=txQueue[0];
+    if(!cmdChar){ txQueue.shift(); it.done(false); continue; }
+    it.onAir=true;
+    logLine('TX → '+hex(new Uint8Array(it.buf)),'tx');
+    let err=null, to=null;
+    try{
+      const w=cmdChar.writeValueWithResponse ? cmdChar.writeValueWithResponse(it.buf) : cmdChar.writeValue(it.buf);
+      await Promise.race([w, new Promise((_,rej)=>{ to=setTimeout(()=>rej(new Error('GATT write timeout')),WRITE_TIMEOUT_MS); })]);
+    }catch(e){ err=e; }
+    clearTimeout(to);
+    it.onAir=false;
+    if(txQueue[0]!==it){ it.done(!err); continue; }   // the line was emptied meanwhile (link lost)
+    if(err && it.brk && it.tries===0){
+      it.tries=1;
+      logLine('write error: '+err.message+' — STOP once more','err');
+      await new Promise(r=>setTimeout(r,100));
+      continue;
+    }
+    txQueue.shift();
+    if(err) logLine('write error: '+err.message,'err');
+    it.done(!err);
+  }
+  txBusy=false;
+}
+/* hold new commands until the robot's old FREE (see SETTLE_MAX_MS); only with busy/free feedback */
+function startSettle(){
+  if(!stateChar) return;
+  endSettle();
+  const s={timer:null,release:null};
+  s.wait=new Promise(r=>{ s.release=r; });
+  s.timer=setTimeout(endSettle,SETTLE_MAX_MS);
+  settle=s;
+}
+function endSettle(){
+  if(!settle) return;
+  const s=settle; settle=null;
+  clearTimeout(s.timer); s.release();
 }
 
 async function send(type,main,second,blocking){
@@ -779,7 +873,13 @@ function move(dir){
   const size  = (dir==='f'||dir==='b') ? dist : angle;
   send(CMD.move, dir.charCodeAt(0), size, true);   // blocking
 }
-function stop(){ clearWatchdog(); send(CMD.break,0,0,false); }
+/* the big STOP and Space: same as the STOP of the Program card when a program runs */
+function stop(){
+  if(running){ abortProgram(); return; }
+  clearWatchdog();
+  if(state.robotBusy) startSettle();   // its FREE is still to come
+  send(CMD.break,0,0,false);
+}
 
 let ledDiode='b', ledColor='r';
 function applyLed(){ send(CMD.led, ledDiode.charCodeAt(0), ledColor.charCodeAt(0), true); } // blocking
@@ -1004,6 +1104,7 @@ function abortProgram(){
   aborted=true;
   if(pauseTimer){ clearTimeout(pauseTimer); pauseTimer=null; if(pauseResolve){pauseResolve();pauseResolve=null;} }
   resolveWaiter();
+  if(state.robotBusy) startSettle();   // its FREE is still to come
   if(cmdChar) writeBuf(buildPacket(CMD.break,0,0));   // cmd_break — stop the robot
   logLine('STOP requested','err');
 }
@@ -1081,8 +1182,8 @@ window.addEventListener('keydown',e=>{
   const tag=(document.activeElement&&document.activeElement.tagName)||'';
   if(tag==='INPUT'||tag==='TEXTAREA') return;
   if(!state.connected) return;
-  if(running) return;                       // program running → ignore manual keys (use Stop button)
-  if(e.key===' '||e.code==='Space'){ e.preventDefault(); stop(); return; }
+  if(e.key===' '||e.code==='Space'){ e.preventDefault(); stop(); return; }   // also stops a running program
+  if(running) return;                       // program running → ignore the arrow keys
   const dir=KEY_DIR[e.key];
   if(dir){
     e.preventDefault();
