@@ -362,7 +362,11 @@
   <details>
     <summary data-i18n="rawTitle">🛠 Сырая команда (hex)</summary>
     <div class="raw-grid">
-      <div><label data-i18n="rawType">type</label><input id="rawType" value="0x06" placeholder="0x06"></div>
+      <!-- EN: the preset is 0x01 (log): the robot prints a line and changes nothing. It used to be 0x06 = volume 0,
+           saved in the robot, so one click on Send made it almost silent for good.
+           RU: в поле стоит 0x01 (лог): робот печатает строку и ничего не меняет. Раньше было 0x06 = громкость 0
+           с записью в память: одно нажатие «Отпр.» - и робот почти немой, даже после выключения. -->
+      <div><label data-i18n="rawType">type</label><input id="rawType" value="0x01" placeholder="0x01"></div>
       <div><label>main</label><input id="rawMain" value="0" placeholder="0"></div>
       <div><label>second</label><input id="rawSecond" value="0" placeholder="0"></div>
       <button class="btn btn-ghost" onclick="sendRawFields()" disabled id="rawSendBtn" data-i18n="rawSend">Отпр.</button>
@@ -572,10 +576,20 @@ function parseUuid(v){
   return v.toLowerCase();                                     // full 128-bit string
 }
 
+/* EN: one line = one new element, and only the last LOG_MAX lines are kept: a program repeated 999 times
+   writes thousands of lines, and rebuilding the whole log for each one slowed the page down (a STOP
+   writes to the log too). The text goes in as text: a device name or an error can not become HTML.
+   RU: одна строка = один новый элемент, хранятся последние LOG_MAX строк: программа с 999 повторами пишет
+   тысячи строк, и пересборка всего лога на каждой тормозила страницу (СТОП тоже пишет в лог).
+   Текст вставляется как текст: имя устройства или ошибка не станут разметкой. */
+const LOG_MAX=500;
 function logLine(msg,cls){
   const el=document.getElementById('log');
-  const time=new Date().toLocaleTimeString();
-  el.innerHTML += `<span class="${cls||''}">[${time}] ${msg}</span>\n`;
+  const line=document.createElement('span');
+  if(cls) line.className=cls;
+  line.textContent='['+new Date().toLocaleTimeString()+'] '+msg+'\n';
+  el.appendChild(line);
+  while(el.childElementCount>LOG_MAX) el.firstElementChild.remove();
   el.scrollTop=el.scrollHeight;
 }
 function hex(bytes){return Array.from(bytes).map(b=>'0x'+b.toString(16).padStart(2,'0')).join(' ');}
