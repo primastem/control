@@ -302,7 +302,7 @@ The LEDs change color for ~1 s, then return to white.
 
 ### Stop (`cmd_break`, 0xFF) — non-blocking
 
-The app sends it as the first packet after every connect (a lost link does not stop the robot), and it goes ahead of any command waiting to be written. A robot that was busy still sends one `free` for the stopped command, so new commands wait for that `free` (at most 3 s); an idle robot sends nothing back.
+The app sends it as the first packet after a reconnect when the link was lost while the robot was busy (a lost link does not stop the robot), and it goes ahead of any command waiting to be written. A robot that was busy still sends one `free` for the stopped command, so new commands wait for that `free` (at most 3 s); an idle robot sends nothing back.
 
 ```
 FF 00 00 00 00 00 00 00 00

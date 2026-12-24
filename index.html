@@ -548,14 +548,14 @@ const MAX_MM=10000, MAX_DEG=5000;
 /* EN: one GATT write must never hold the line (and a STOP behind it) for ever.
    RU: одна запись GATT не должна держать очередь (и СТОП за ней) вечно. */
 const WRITE_TIMEOUT_MS=2000;
-/* EN: after a STOP sent to a BUSY robot, and after every (re)connect, the robot may still send
+/* EN: after a STOP sent to a BUSY robot, and after a reconnect that follows a link lost while busy, the robot may still send
    one FREE for the command it was running (robot motor_ctrl.cpp: a stopped move ends with its own
    FREE; a stop that drops waiting moves while nothing runs owes one FREE); before it the robot
    scans the tag under it. A STOP to an idle robot answers nothing. An LED or a sound runs beside
    a move on the robot, so their BUSY can come before that old FREE, and the old FREE would end
    the new step early. So new commands are held until that FREE (+SETTLE_GRACE_MS) or at most
    SETTLE_MAX_MS. A STOP is never held.
-   RU: после СТОПа занятому роботу и после каждого (пере)подключения робот может ещё прислать
+   RU: после СТОПа занятому роботу и после переподключения, когда связь пропала на занятом роботе, робот может ещё прислать
    один FREE за команду, которую выполнял (перед ним он сканирует метку под собой). СТОП
    свободному роботу не отвечает ничем. LED и звук идут на роботе параллельно ходу, их BUSY может
    прийти раньше старого FREE, и тот закрыл бы новый шаг раньше времени. Поэтому новые команды
@@ -693,20 +693,25 @@ async function connect(opts){
       logLine('state notifications ON');
     }catch(e){ logLine('state characteristic not found — running without busy/free feedback','err'); stateChar=null; }
 
-    // EN: a lost link does not stop the robot: it may still drive the last move sent before.
-    //     One STOP as the first packet ends it; the page says "connected" after its FREE.
-    // RU: разрыв связи робота не останавливает: он может ещё ехать прошлый ход. Первый пакет -
-    //     СТОП; «подключено» страница пишет после его FREE.
-    startSettle();
-    writeBuf(buildPacket(CMD.break,0,0));
-    logLine('STOP after connect');
-    if(settle) await settle.wait;
-    if(!cmdChar) return;   // the link dropped meanwhile; cleanup() already ran
-
     state.connected=true; state.robotBusy=false;
     document.querySelector('#connectBtn span').textContent=t('disconnect');
     updateStatus('connected'); setControls(true); refreshLastBtn();
     logLine('CONNECTED');
+    // EN: a lost link does not stop the robot. If this page lost it while the robot was busy,
+    //     it may still drive the last move: one STOP as the first packet ends it, and new
+    //     commands wait for its FREE (see SETTLE_MAX_MS). A first connect, or one after an idle
+    //     or a deliberate disconnect, sends nothing extra. A page reloaded while the robot
+    //     moves does not know it: the robot finishes that move, as before.
+    // RU: разрыв связи робота не останавливает. Если эта страница потеряла связь, пока робот
+    //     был занят, он может ещё ехать: первый пакет - СТОП, новые команды ждут его FREE.
+    //     Первое подключение и подключение после простоя или кнопки «Отключить» - как раньше.
+    //     Перезагруженная во время хода страница об этом не знает: робот доедет ход, как раньше.
+    if(stopOnConnect){
+      stopOnConnect=false;
+      startSettle();
+      writeBuf(buildPacket(CMD.break,0,0));
+      logLine('STOP after a lost link');
+    }
   }catch(err){
     logLine('connect error: '+err.message,'err');
     updateStatus('disconnected');
@@ -714,12 +719,16 @@ async function connect(opts){
   }
 }
 
+let stopOnConnect=false, byUser=false;   // link lost while the robot was busy / disconnect pressed
 function disconnect(){
+  byUser=true;
   if(device && device.gatt.connected) device.gatt.disconnect();
   else onDisconnected();
 }
 function onDisconnected(){
   logLine('disconnected');
+  if(!byUser && (state.robotBusy || running || watchdogTimer || txQueue.length)) stopOnConnect=true;
+  byUser=false;
   cleanup();
 }
 function cleanup(){
@@ -752,7 +761,6 @@ function onStateChanged(e){
   if(settle && !state.robotBusy){   // the old FREE has come: let held commands go a moment later
     clearTimeout(settle.timer); settle.timer=setTimeout(endSettle,SETTLE_GRACE_MS);
   }
-  if(!state.connected) return;      // still connecting: the FREE of the STOP after connect
   // drive the program-sequencer step waiter (resolve on free, after busy)
   if(stepWaiter){
     if(state.robotBusy){ stepWaiter.sawBusy=true; }
