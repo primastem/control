@@ -4,12 +4,12 @@
 
 [English](README.md) · **Русский**
 
-Браузерная панель управления образовательным роботом PrimaSTEM по **Bluetooth Low Energy** через [Web Bluetooth API](https://developer.mozilla.org/docs/Web/API/Web_Bluetooth_API). Без установки приложения и без сборки — один самодостаточный HTML-файл.
+Браузерная панель управления образовательным роботом PrimaSTEM по **Bluetooth Low Energy** через [Web Bluetooth API](https://developer.mozilla.org/docs/Web/API/Web_Bluetooth_API). Без установки приложения и без сборки — один HTML-файл и файл шрифта (без него страница возьмёт системный шрифт).
 
 🔗 **Онлайн:** https://control.primastem.com · 📚 **Документация:** [docs.primastem.com](https://docs.primastem.com)
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="PrimaSTEM Robot BLE Control — интерфейс" width="360">
+  <img src="assets/screenshot.png" alt="PrimaSTEM Robot BLE Control — интерфейс" width="600">
 </p>
 
 ## Возможности
@@ -23,7 +23,7 @@
 - **Сырой отправитель команд** — ручная сборка любого 9-байтового пакета (`type` / `main` / `second` или сырая hex-строка) для исследования протокола.
 - **Статус busy/free** — подписка на характеристику состояния робота, блокировка интерфейса пока робот занят, и watchdog — пропущенный `free` не «заморозит» управление. Watchdog как у пульта: ход max(35 с, 10 с + мм/30), поворот max(35 с, 10 с + град/20), не больше 400 с; LED и звук 15 с. Дистанция ограничена 0–10000 мм, угол 0–5000°.
 - **Многоязычность** — English / Français / Español / Deutsch / Nederlands, выбор запоминается между сессиями.
-- **Фирменная тёмная тема PrimaSTEM**, mobile-first вёрстка.
+- **Светлая и тёмная тема** (по настройке системы), mobile-first вёрстка.
 
 ## Быстрый старт
 
