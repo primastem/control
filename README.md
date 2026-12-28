@@ -23,7 +23,7 @@ Browser-based control panel for the PrimaSTEM educational robot over **Bluetooth
 - **Raw command sender** — craft any 9-byte packet by hand (`type` / `main` / `second`, or a raw hex string) for protocol probing.
 - **Busy/free status** — subscribes to the robot's state characteristic and locks the UI while the robot is busy, with a watchdog so a missed `free` never freezes the controls. The watchdog matches the remote: move max(35 s, 10 s + mm/30), turn max(35 s, 10 s + deg/20), at most 400 s; LED and sound 15 s. Distance is limited to 0–10000 mm, angle to 0–5000°.
 - **Multilingual** — English / Français / Español / Deutsch / Nederlands, remembered across sessions.
-- **Light and dark theme** (follows the system setting), mobile-first layout.
+- **Light and dark theme** (follows the system setting, with a switch in the header), mobile-first layout.
 
 ## Quick start
 

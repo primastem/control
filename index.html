@@ -5,6 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PrimaSTEM Robot Control</title>
 <meta name="color-scheme" content="light dark">
+<script>
+/* Theme: follows the system until the button in the header is pressed. The choice is stored only while it
+   differs from the system, so picking the system's own theme returns the page to "follow the system".
+   Runs before the styles, so the page never flashes in the other theme. */
+const sysDark=matchMedia('(prefers-color-scheme:dark)');
+function applyTheme(){
+  let v=null; try{ v=localStorage.getItem('ps_theme'); }catch(e){}
+  document.documentElement.dataset.theme = (v==='dark'||v==='light') ? v : (sysDark.matches?'dark':'light');
+}
+function toggleTheme(){
+  const next=document.documentElement.dataset.theme==='dark'?'light':'dark';
+  try{ if((next==='dark')===sysDark.matches) localStorage.removeItem('ps_theme'); else localStorage.setItem('ps_theme',next); }catch(e){}
+  document.documentElement.dataset.theme=next;
+}
+applyTheme(); sysDark.addEventListener('change',applyTheme);
+</script>
 <style>
   /* Soft "neumorphic" look, own code, same family as the PrimaSTEM Radio page.
      Raised = can be pressed, pressed-in = a field, a chosen state or a readout.
@@ -13,7 +29,7 @@
      If index.html is copied without assets/, the system font is used. */
   @font-face{font-family:Inter;font-weight:400 800;font-display:swap;src:url(assets/fonts/inter-latin.woff2) format("woff2")}
   :root{
-    color-scheme:light dark;
+    color-scheme:light;
     --bg:#e0e5ec; --bg2:#e9eef5; --dk:#a3b1c6; --lt:#ffffff;
     --txt:#3d4a5c; --muted:#55627a; --off:#b4bfce;
     --accent:#33680f; --fill:#68b833; --rx:#1d5fa8; --warn:#7a4a00;
@@ -24,12 +40,13 @@
     --sis:inset 3px 3px 6px var(--dk),inset -3px -3px 6px var(--lt);
     --e:cubic-bezier(.2,.8,.2,1);
   }
-  @media (prefers-color-scheme:dark){:root{
+  [data-theme="dark"]{
+    color-scheme:dark;
     --bg:#2b3038; --bg2:#323843; --dk:#1b1f25; --lt:#3b424d;
     --txt:#e1e6ee; --muted:#a9b3c3; --off:#59636f;
     --accent:#8fd65c; --rx:#8abfff; --warn:#ffc857;
     --danger:#ff9a91; --focus:#8fd65c;
-  }}
+  }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   body{margin:0;background:var(--bg);color:var(--txt);min-height:100vh;
     font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;
@@ -42,8 +59,12 @@
 
   header{width:100%;max-width:480px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px}
   .brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:19px}
-  .logo{width:44px;height:44px;border-radius:14px;background:var(--bg);box-shadow:var(--ss);
-    display:grid;place-items:center;color:var(--accent);font-weight:800;font-size:20px}
+  /* light/dark switch: shows the theme it switches to */
+  .theme{width:44px;height:44px;border-radius:14px;box-shadow:var(--ss);display:grid;place-items:center;padding:0;flex:none;
+    color:var(--accent);transition:box-shadow .15s var(--e)}
+  .theme:active{box-shadow:var(--sis)}
+  .theme .sun,[data-theme="dark"] .theme .moon{display:none}
+  [data-theme="dark"] .theme .sun{display:block}
 
   /* capsules: language, LED diode/colour, LED step */
   .lang,.seg,.step-row .seg-mini{display:flex;gap:2px;padding:4px;border-radius:999px;box-shadow:var(--sis)}
@@ -189,7 +210,6 @@
     body{padding:12px 12px 28px;gap:16px}
     header{flex-wrap:nowrap;gap:8px}
     .brand{gap:8px;font-size:16px}
-    .logo{width:36px;height:36px;border-radius:11px;font-size:17px}
     .lang{gap:0;padding:3px}
     .lang button{min-width:36px;padding:0}
     .card{padding:16px 14px;border-radius:24px}
@@ -230,7 +250,7 @@
   @media (prefers-reduced-motion:reduce){*{transition:none!important}}
   /* Windows high contrast drops shadows: every element gets a system-coloured border */
   @media (forced-colors:active){
-    .card,.btn,.chip,input,.lang,.seg,.step-row,.step-row .seg-mini,.step-row .ic,.log,.warn,.status,.empty,.logo{border:1px solid CanvasText}
+    .card,.btn,.chip,input,.lang,.seg,.step-row,.step-row .seg-mini,.step-row .ic,.log,.warn,.status,.empty,.theme{border:1px solid CanvasText}
     .lang button,.seg button,.seg-mini button{border:1px solid transparent}
     .lang button.active,.seg button.active,.step-row .seg-mini button.active,.chip.active,.step-row.current{border:2px solid Highlight}
     #stop,.btn-danger{border:3px solid CanvasText}
@@ -242,7 +262,10 @@
 <body>
 
 <header>
-  <div class="brand"><div class="logo">P</div><span>PrimaSTEM</span></div>
+  <div class="brand"><button class="theme" id="themeBtn" onclick="toggleTheme()" data-i18n-aria="theme">
+    <svg class="moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    <svg class="sun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+  </button><span>PrimaSTEM</span></div>
   <div class="lang">
     <button id="lang-en" class="active" onclick="setLang('en')">EN</button>
     <button id="lang-fr" onclick="setLang('fr')">FR</button>
@@ -476,6 +499,7 @@ const I18N = {
       stateError:"el robot paró antes de llegar a la meta (límite de tiempo u obstáculo)",
       foot:"Web Bluetooth · funciona en Chrome / Edge en Android, Windows, macOS, Linux. En iPhone/iPad mediante el navegador Bluefy.",
       docsLabel:"Documentación aquí —",
+      theme:"Cambiar tema claro / oscuro",
       noWebBT:"⚠ Este navegador no admite Web Bluetooth. Abre la página en Chrome o Edge (PC/Android), o en el navegador Bluefy en iOS.",
       needHTTPS:"⚠ Web Bluetooth no funciona al abrir el archivo directamente (file://). Necesita HTTPS o localhost: aloja el archivo en GitHub Pages / tu sitio vía https://, o inicia un servidor local (python -m http.server) y abre http://localhost:8000."},
   de:{connect:"Verbinden",disconnect:"Trennen",disconnected:"Nicht verbunden",
@@ -500,6 +524,7 @@ const I18N = {
       stateError:"Roboter hat vor dem Ziel angehalten (Zeitlimit oder Hindernis)",
       foot:"Web Bluetooth · funktioniert in Chrome / Edge auf Android, Windows, macOS, Linux. Auf iPhone/iPad über den Bluefy-Browser.",
       docsLabel:"Dokumentation hier —",
+      theme:"Helles / dunkles Design umschalten",
       noWebBT:"⚠ Dieser Browser unterstützt Web Bluetooth nicht. Öffne die Seite in Chrome oder Edge (PC/Android) oder im Bluefy-Browser auf iOS.",
       needHTTPS:"⚠ Web Bluetooth funktioniert nicht beim direkten Öffnen der Datei (file://). Es braucht HTTPS oder localhost: hoste die Datei auf GitHub Pages / deiner Website über https://, oder starte einen lokalen Server (python -m http.server) und öffne http://localhost:8000."},
   nl:{connect:"Verbinden",disconnect:"Verbreken",disconnected:"Niet verbonden",
@@ -524,6 +549,7 @@ const I18N = {
       stateError:"robot stopte voor het doel (tijdslimiet of obstakel)",
       foot:"Web Bluetooth · werkt in Chrome / Edge op Android, Windows, macOS, Linux. Op iPhone/iPad via de Bluefy-browser.",
       docsLabel:"Documentatie hier —",
+      theme:"Licht / donker thema wisselen",
       noWebBT:"⚠ Deze browser ondersteunt Web Bluetooth niet. Open de pagina in Chrome of Edge (pc/Android), of in de Bluefy-browser op iOS.",
       needHTTPS:"⚠ Web Bluetooth werkt niet bij het rechtstreeks openen van het bestand (file://). Het vereist HTTPS of localhost: host het bestand op GitHub Pages / je site via https://, of start een lokale server (python -m http.server) en open http://localhost:8000."},
   en:{connect:"Connect",disconnect:"Disconnect",disconnected:"Not connected",
@@ -548,6 +574,7 @@ const I18N = {
       stateError:"robot stopped before reaching the target (time limit or obstacle)",
       foot:"Web Bluetooth · works in Chrome / Edge on Android, Windows, macOS, Linux. On iPhone/iPad use the Bluefy browser.",
       docsLabel:"Documentation here —",
+      theme:"Switch light / dark theme",
       noWebBT:"⚠ This browser does not support Web Bluetooth. Open this page in Chrome or Edge (desktop/Android), or in the Bluefy browser on iOS.",
       needHTTPS:"⚠ Web Bluetooth does not work from a directly-opened file (file://). It needs HTTPS or localhost: host the file on GitHub Pages / your site over https://, or run a local server (python -m http.server) and open http://localhost:8000."},
   fr:{connect:"Se connecter",disconnect:"Déconnecter",disconnected:"Non connecté",
@@ -572,6 +599,7 @@ const I18N = {
       stateError:"le robot s'est arrêté avant la cible (limite de temps ou obstacle)",
       foot:"Web Bluetooth · fonctionne dans Chrome / Edge sur Android, Windows, macOS, Linux. Sur iPhone/iPad, via le navigateur Bluefy.",
       docsLabel:"Documentation ici —",
+      theme:"Changer de thème clair / sombre",
       noWebBT:"⚠ Ce navigateur ne prend pas en charge Web Bluetooth. Ouvrez cette page dans Chrome ou Edge (PC/Android), ou dans le navigateur Bluefy sur iOS.",
       needHTTPS:"⚠ Web Bluetooth ne fonctionne pas avec un fichier ouvert directement (file://). Il faut HTTPS ou localhost : hébergez le fichier sur GitHub Pages / votre site en https://, ou lancez un serveur local (python -m http.server) et ouvrez http://localhost:8000."}
 };
